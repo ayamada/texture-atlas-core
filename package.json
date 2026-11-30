@@ -1,6 +1,6 @@
 {
   "name": "@tir.jp/texture-atlas-core",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Backend-independent pure-JS texture atlas core: MaxRects packer, texture registry, placements, and scale calculation.",
   "keywords": [
     "texture-atlas",
@@ -10,6 +10,14 @@
     "webgpu",
     "webgl2"
   ],
+  "homepage": "https://github.com/ayamada/texture-atlas-core#readme",
+  "bugs": {
+    "url": "https://github.com/ayamada/texture-atlas-core/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ayamada/texture-atlas-core.git"
+  },
   "main": "./src/index.mjs",
   "module": "./src/index.mjs",
   "sideEffects": false,
@@ -39,5 +47,8 @@
   "contributors": [
     "pik"
   ],
-  "license": "Zlib"
+  "license": "Zlib",
+  "publishConfig": {
+    "access": "public"
+  }
 }

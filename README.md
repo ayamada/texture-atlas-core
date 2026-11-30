@@ -60,7 +60,9 @@ MaxRects / Best Short Side Fit の矩形パッカーです。`size` はページ
 - `pageSize` は呼び出し側のページ仕様です(core は既定値を持ちません)。
 - `padding` は配置セルの上下左右に入る寸法で、既定値は 1(`createAtlasPacker` / `createAtlasPlacements` と同じ透明デッドゾーン)です。デッドゾーンを使わない場合は `padding: 0` を明示します。
 - `pageSize > padding * 2` を満たさない設定(1px も入らない)は **dev 時のみ** `Error` です。
-- `maxScale` は倍々縮小の打ち止めです。`maxScale` まで縮小しても収まらない場合は、その時点の寸法を返します。
+- `maxScale` は倍々縮小の打ち止めで、戻り値の `scale` は `maxScale` を超えません。
+    - 初期の `scale` が `maxScale` より大きい場合は `maxScale` に丸めます。
+    - 最後の試行も `maxScale`(2 のべきでない場合はその値)で行います。`maxScale` まで縮小しても収まらない場合は `scale: maxScale` の寸法を返します。
 
 ## 失敗時の挙動
 

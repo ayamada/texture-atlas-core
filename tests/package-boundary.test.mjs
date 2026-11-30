@@ -70,7 +70,11 @@ test("package-boundary: package.json が単体パッケージの契約を守る"
   assert.ok(pkg.devDependencies.oxlint, "lint 用の devDependency を持つ");
   assert.match(pkg.scripts.lint, /^oxlint/, "lint は oxlint");
   assert.match(pkg.scripts.test, /&& npm run lint$/, "npm test の最後に lint を実行する");
-  assert.ok(!pkg.repository && !pkg.publishConfig, "未公開の為 repository / publishConfig を書かない");
+  assert.equal(pkg.repository?.url, "git+https://github.com/ayamada/texture-atlas-core.git", "repository は公開 github を指す");
+  assert.equal(pkg.repository?.type, "git");
+  assert.equal(pkg.homepage, "https://github.com/ayamada/texture-atlas-core#readme");
+  assert.equal(pkg.bugs?.url, "https://github.com/ayamada/texture-atlas-core/issues");
+  assert.equal(pkg.publishConfig?.access, "public", "scoped パッケージを public で publish する");
 });
 
 test("package-boundary: パッケージ名で自己参照できる", async () => {

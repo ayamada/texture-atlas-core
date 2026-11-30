@@ -48,6 +48,64 @@ test("getScaledDims: maxScale で打ち切る(無限ループしない)", () => 
   );
 });
 
+test("getScaledDims: maxScale は上限として守られる(2 のべき以外)", () => {
+  // 最後の倍(2 -> 4)が上限 3 を超えない。3 でも収まらないので 3 で止まる
+  assert.deepEqual(
+    getScaledDims({ width: 100, height: 100, pageSize: 16, padding: 1, maxScale: 3 }),
+    { scale: 3, scaledW: 34, scaledH: 34 },
+  );
+  // 上限の 3 で収まる場合は 3(丸めた値も試算に使う)
+  assert.deepEqual(
+    getScaledDims({ width: 100, height: 100, pageSize: 40, padding: 1, maxScale: 3 }),
+    { scale: 3, scaledW: 34, scaledH: 34 },
+  );
+  // 上限の手前で収まれば、それ以上は縮小しない(30/2=15 は padding 0 なら収まる)
+  assert.deepEqual(
+    getScaledDims({ width: 30, height: 30, pageSize: 16, padding: 0, maxScale: 3 }),
+    { scale: 2, scaledW: 15, scaledH: 15 },
+  );
+});
+
+test("getScaledDims: 初期 scale が maxScale を超える場合は maxScale に丸める", () => {
+  // ループ先頭で上限を見る(8x8 / page 256 は scale 8 で収まるが、上限は 4)
+  assert.deepEqual(
+    getScaledDims({ width: 8, height: 8, scale: 8, pageSize: 256, maxScale: 4 }),
+    { scale: 4, scaledW: 2, scaledH: 2 },
+  );
+  assert.deepEqual(
+    getScaledDims({ width: 10, height: 10, scale: 5, pageSize: 16, maxScale: 4 }),
+    { scale: 4, scaledW: 3, scaledH: 3 },
+  );
+  // 収まる場合でも上限を超えない(打ち切りは「収まる」より優先する)
+  assert.deepEqual(
+    getScaledDims({ width: 2, height: 2, scale: 64, pageSize: 256, maxScale: 1 }),
+    { scale: 1, scaledW: 2, scaledH: 2 },
+  );
+});
+
+test("getScaledDims: 縮小率は maxScale を超えない(全組み合わせの不変条件)", () => {
+  // 上限の丸めがドリフトしても、返る scale <= maxScale だけは崩れない事を固定する
+  for (const maxScale of [1, 2, 3, 4, 5, 7, 16]) {
+    for (const scale of [0.5, 1, 2, 3, 8, 32]) {
+      for (const [width, height] of [[1, 1], [7, 3], [15, 15], [100, 50], [300, 10], [100000, 100000]]) {
+        const result = getScaledDims({ width, height, scale, pageSize: 16, padding: 1, maxScale });
+        const label = JSON.stringify({ width, height, scale, maxScale, result });
+        assert.ok(result.scale <= maxScale, `scale が maxScale を超えた: ${label}`);
+        assert.ok(result.scale >= Math.min(scale, maxScale), `scale が初期値を下回った: ${label}`);
+        assert.deepEqual(
+          [result.scaledW, result.scaledH],
+          [Math.max(1, Math.ceil(width / result.scale)), Math.max(1, Math.ceil(height / result.scale))],
+          `寸法が scale と食い違う: ${label}`,
+        );
+        const fits = result.scaledW + 2 <= 16 && result.scaledH + 2 <= 16;
+        if (!fits) {
+          assert.equal(result.scale, maxScale, `収まらないのに maxScale で止まっていない: ${label}`);
+        }
+      }
+    }
+  }
+});
+
 test("getScaledDims: 縮小結果は最低 1px", () => {
   assert.deepEqual(
     getScaledDims({ width: 3, height: 1, scale: 8, pageSize: 256 }),
