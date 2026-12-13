@@ -16,6 +16,8 @@ const CORE_EXPORTS = Object.freeze([
   "createAtlasPlacements",
   "createTextureRegistry",
   "getScaledDims",
+  "DEFAULT_MAX_SCALE",
+  "DEFAULT_PADDING",
 ]);
 
 const srcUrl = new URL("../src/", import.meta.url);
@@ -31,6 +33,13 @@ const importPaths = (source) => [
 test("package-boundary: pure-JS コアだけを公開する", () => {
   assert.deepEqual(Object.keys(AtlasCore).sort(), [...CORE_EXPORTS].sort());
   for (const name of CORE_EXPORTS) { assert.ok(AtlasCore[name] !== undefined, name); }
+});
+
+test("package-boundary: README が全公開exportに言及する(ドキュメント漂流の軽量検出)", async () => {
+  const readme = await readFile(new URL("README.md", packageUrl), "utf8");
+  for (const name of CORE_EXPORTS) {
+    assert.ok(readme.includes(name), `README に ${name} の記載がある`);
+  }
 });
 
 test("package-boundary: src/ の import は相対 + @tir.jp/is-dev だけで完結する", async () => {
@@ -68,6 +77,8 @@ test("package-boundary: package.json が単体パッケージの契約を守る"
   assert.ok(!pkg.scripts?.build, "build を持たない");
   assert.ok(pkg.dependencies["@tir.jp/is-dev"], "dev専用検証の依存を持つ");
   assert.ok(pkg.devDependencies.oxlint, "lint 用の devDependency を持つ");
+  assert.ok(pkg.devDependencies.rolldown, "prod-mode テスト用の rolldown を devDependency に持つ");
+  assert.match(pkg.engines?.node ?? "", /20\.19/, "engines.node は rolldown の要求レンジに合わせる");
   assert.match(pkg.scripts.lint, /^oxlint/, "lint は oxlint");
   assert.match(pkg.scripts.test, /&& npm run lint$/, "npm test の最後に lint を実行する");
   assert.equal(pkg.repository?.url, "git+https://github.com/ayamada/texture-atlas-core.git", "repository は公開 github を指す");
@@ -83,7 +94,7 @@ test("package-boundary: パッケージ名で自己参照できる", async () =>
 });
 
 test("package-boundary: パッカーは (0,0) を透明デッドゾーンとして予約する", () => {
-  const packer = AtlasCore.createAtlasPacker({ size: 64, padding: 1 });
+  const packer = AtlasCore.createAtlasPacker({ pageSize: 64, padding: 1 });
   assert.deepEqual(packer.place(4, 4), { x: 1, y: 1, w: 4, h: 4 });
   assert.equal(packer.count, 1);
   assert.equal(packer.free(packer.place(2, 2)), true);

@@ -1,33 +1,49 @@
 // テクスチャページ用の2D矩形パッカー(MaxRects / Best Short Side Fit)。
 //
 // - ページ全体を1枚の空き矩形から始め、place()のたびに選択した矩形を
-//   配置セル(パディング込み)で分割し、他の空き矩形に完全に含まれるものを除去する。
+//   配置セル(パディング込み)で分割し、他の空き矩形に完全に含まれるものを除去する
+//   (分割・含包除去は rect-ops.mjs に切り出してある)。
 // - 空き矩形同士は重なり得る(MaxRectsの「最大矩形」表現)。配置済みセルとは重ならない。
-// - free()は空きリストを即時更新せずdirtyフラグを立てるだけ。次のplace()で収まらない時に
-//   配置済みセルから空きリストを再構築する(通常のunregister程度では再構築しない)。
-//   再構築は増分経路と同じ分割・含包除去を逐次適用する(別実装を持たない)。
+// - free()は空きリストを即時更新せずdirtyフラグを立てるだけ。次のplace()の探索前に、
+//   配置済みセルから空きリストを再構築する(dirtyなら探索前に必ず再構築する為、解放した穴は
+//   次のplaceで利用でき、BSSFの選択に反映される。再構築は増分経路と同じ分割・含包除去を
+//   逐次適用する(別実装を持たない))。
 // - 返すrectは「パディングを除いた実画像矩形」。padding=1ならページ端にも1px残る
 //   ((0,0)は透明デッドゾーンとして予約される)。呼び出し側の書き換えで内部状態が壊れないよう凍結して返す。
-// - 不正な寸法(非整数・0以下)はdev時のみError。prodではnullを返す(nullは空き無しも表す)。
-// - 引数の検証は `@tir.jp/is-dev` の assert(dev専用)。prodビルドでは除去される前提で、
-//   呼び出し側は正常な size / padding を保証する。
+// - 配置に失敗した時はnullを返す(空き無しも不正寸法も同一の失敗として表す。寸法の検証は
+//   dev時のみErrorにし、prodではnullに倒す。配置の失敗で配置状態は変えない)。
+// - 引数の検証は `@tir.jp/is-dev` の assert(dev専用)と常時throwを併用する。
+//   生成時の引数(pageSize / padding)は device 上限のクエリ等の計算結果でありうる為、
+//   dev で通っても prod 実データで壊れ得る。よって生成時の値の検証は常時throwにする。
+//   未知パラメータとplace()の寸法の型・正負はコード由来の値でありdevで通ればprodでも通る為、dev専用assertでよい。
 import * as IsDev from "@tir.jp/is-dev";
+
+import { DEFAULT_PADDING } from "./constants.mjs";
+import { subtractCellAndPrune } from "./rect-ops.mjs";
 
 const isPositiveInteger = (value) => Number.isInteger(value) && value > 0;
 
 export const createAtlasPacker = (params = {}) => {
-  const { size, padding = 1 } = params;
+  const { pageSize, padding = DEFAULT_PADDING } = params;
   if (IsDev.isDev) {
-    IsDev.assertOnlyValidParams2(params, ["size", "padding"]);
-    IsDev.assert(Number.isInteger(size) && size > 0, "atlas packer: size must be a positive integer");
-    IsDev.assert(Number.isInteger(padding) && padding >= 0, "atlas packer: padding must be a non-negative integer");
+    IsDev.assertOnlyValidParams2(params, ["pageSize", "padding"]);
+  }
+  // 生成時の値は計算結果でありうる為、assertにせず常時throwする(prodでも壊れた設定を作らない)
+  if (!isPositiveInteger(pageSize)) {
+    throw new Error("atlas packer: pageSize must be a positive integer");
+  }
+  if (!(Number.isInteger(padding) && padding >= 0)) {
+    throw new Error("atlas packer: padding must be a non-negative integer");
+  }
+  // 1px のソース + 両側のパディングも入らない設定は、何も置けないパッカーになる
+  if (!(pageSize > padding * 2)) {
+    throw new Error("atlas packer: pageSize must be greater than padding * 2");
   }
 
-  let freeRects = [{ x: 0, y: 0, w: size, h: size }];
+  let freeRects = [{ x: 0, y: 0, w: pageSize, h: pageSize }];
   const placements = [];
+  const liveRects = new Set();
   let needsRebuild = false;
-
-  const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
   const cellOf = (rect) => ({
     x: rect.x - padding,
@@ -36,58 +52,10 @@ export const createAtlasPacker = (params = {}) => {
     h: rect.h + padding * 2,
   });
 
-  // 他の矩形に完全に含まれる矩形を除去する為の述語(自分自身も含む)
-  const contains = (outer, inner) => (
-    outer.x <= inner.x && outer.y <= inner.y
-    && outer.x + outer.w >= inner.x + inner.w && outer.y + outer.h >= inner.y + inner.h
-  );
-
-  // rectsからcellの領域を除き、含包除去も行って返す。
-  // 既存rect同士の含包関係は操作で変化しない為、新規に生まれた矩形との関係だけを検査すればよい
-  const subtractCellAndPrune = (rects, cell) => {
-    const kept = [];
-    const added = [];
-    for (const rect of rects) {
-      if (!overlaps(rect, cell)) {
-        kept.push(rect);
-        continue;
-      }
-      if (cell.x > rect.x) { added.push({ x: rect.x, y: rect.y, w: cell.x - rect.x, h: rect.h }) }
-      if (cell.x + cell.w < rect.x + rect.w) { added.push({ x: cell.x + cell.w, y: rect.y, w: rect.x + rect.w - (cell.x + cell.w), h: rect.h }) }
-      if (cell.y > rect.y) { added.push({ x: rect.x, y: rect.y, w: rect.w, h: cell.y - rect.y }) }
-      if (cell.y + cell.h < rect.y + rect.h) { added.push({ x: rect.x, y: cell.y + cell.h, w: rect.w, h: rect.y + rect.h - (cell.y + cell.h) }) }
-    }
-    const removed = new Set();
-    for (const rect of added) {
-      if (rect.w <= 0 || rect.h <= 0 || removed.has(rect)) { continue }
-      let isContained = false;
-      for (const other of kept) {
-        if (!removed.has(other) && contains(other, rect)) { isContained = true; break }
-      }
-      if (!isContained) {
-        for (const other of added) {
-          if (other !== rect && !removed.has(other) && contains(other, rect)) { isContained = true; break }
-        }
-      }
-      if (isContained) { removed.add(rect); continue }
-      // rectの方が他の矩形を含むなら、そちらを除去する(新規rectを優先)
-      for (const other of kept) {
-        if (!removed.has(other) && contains(rect, other)) { removed.add(other) }
-      }
-      for (const other of added) {
-        if (other !== rect && !removed.has(other) && contains(rect, other)) { removed.add(other) }
-      }
-    }
-    const next = [];
-    for (const rect of kept) { if (!removed.has(rect)) { next.push(rect) } }
-    for (const rect of added) { if (!removed.has(rect) && rect.w > 0 && rect.h > 0) { next.push(rect) } }
-    return next;
-  };
-
-  // 配置済みセルから空きリストを作り直す(free()の回収。再構築は失敗時のみなので全走査でよい)。
+  // 配置済みセルから空きリストを作り直す(free()の回収。再構築はplace()の探索前に行う)。
   // 増分経路と同じ分割・含包除去を、ページ全体から逐次適用して積み直す
   const rebuildFreeRects = () => {
-    let rects = [{ x: 0, y: 0, w: size, h: size }];
+    let rects = [{ x: 0, y: 0, w: pageSize, h: pageSize }];
     for (const rect of placements) {
       rects = subtractCellAndPrune(rects, cellOf(rect));
     }
@@ -106,7 +74,13 @@ export const createAtlasPacker = (params = {}) => {
         best === null
         || shortSide < best.shortSide
         || (shortSide === best.shortSide && area < best.area)
-        || (shortSide === best.shortSide && area === best.area && (rect.y < best.rect.y || (rect.y === best.rect.y && rect.x < best.rect.x)))
+        || (
+          shortSide === best.shortSide && area === best.area
+          && (rect.y < best.rect.y
+            || (rect.y === best.rect.y && rect.x < best.rect.x)
+            || (rect.y === best.rect.y && rect.x === best.rect.x && rect.w < best.rect.w)
+            || (rect.y === best.rect.y && rect.x === best.rect.x && rect.w === best.rect.w && rect.h < best.rect.h))
+        )
       ) {
         best = { shortSide, area, rect };
       }
@@ -123,12 +97,10 @@ export const createAtlasPacker = (params = {}) => {
     if (!isPositiveInteger(width) || !isPositiveInteger(height)) { return null }
     const cellW = width + padding * 2;
     const cellH = height + padding * 2;
-    if (cellW > size || cellH > size) { return null }
-    let best = findBestCell(cellW, cellH);
-    if (!best && needsRebuild) {
-      rebuildFreeRects();
-      best = findBestCell(cellW, cellH);
-    }
+    if (cellW > pageSize || cellH > pageSize) { return null }
+    // 解放した穴を探索前に反映する(失敗時のみ再構築していた旧来形より配置品質が安定する)
+    if (needsRebuild) { rebuildFreeRects() }
+    const best = findBestCell(cellW, cellH);
     if (!best) { return null }
     const cell = { x: best.rect.x, y: best.rect.y, w: cellW, h: cellH };
     freeRects = subtractCellAndPrune(freeRects, cell);
@@ -136,23 +108,36 @@ export const createAtlasPacker = (params = {}) => {
     // (free は identity で照合する為、複製を返してはいけない)
     const rect = Object.freeze({ x: cell.x + padding, y: cell.y + padding, w: width, h: height });
     placements.push(rect);
+    liveRects.add(rect);
     return rect;
   };
 
   // rectはplace()が返したオブジェクトをそのまま渡す(値ではなくidentityで照合する)
   const free = (rect) => {
-    const index = placements.indexOf(rect);
-    if (index < 0) { return false }
-    placements.splice(index, 1);
+    if (!liveRects.delete(rect)) { return false }
+    placements.splice(placements.indexOf(rect), 1);
     needsRebuild = true;
     return true;
   };
 
-  return {
-    size,
+  return Object.freeze({
+    pageSize,
     padding,
     place,
     free,
+    // このパッカーが発行した配置済み矩形かどうか(identityで照合する)
+    has: (rect) => liveRects.has(rect),
+    // 配置済み矩形のスナップショット(新しい配列。矩形自体は凍結済みのものを共有する)
+    rects: () => [...placements],
+    // 全配置を解放してページ全体を空に戻す
+    clear: () => {
+      freeRects = [{ x: 0, y: 0, w: pageSize, h: pageSize }];
+      placements.length = 0;
+      liveRects.clear();
+      needsRebuild = false;
+    },
     get count() { return placements.length },
-  };
+    // 現在の空きリストの枚数。free()直後は次回place()の再構築まで解放分が反映されない
+    get freeRectCount() { return freeRects.length },
+  });
 };

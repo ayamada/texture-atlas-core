@@ -5,3 +5,4 @@ export { createAtlasPacker } from "./atlas-packer.mjs";
 export { createAtlasPlacements } from "./atlas-placements.mjs";
 export { createTextureRegistry } from "./texture-registry.mjs";
 export { getScaledDims } from "./page-scale.mjs";
+export { DEFAULT_MAX_SCALE, DEFAULT_PADDING } from "./constants.mjs";

@@ -13,35 +13,39 @@ test("texture-registry: textureKey と不透明な entry を Map 互換で保持
   const entry = { anything: "opaque" };
   assert.equal(registry.register(entry), "t1");
   assert.equal(registry.get("t1"), entry);
+  assert.equal(registry.get("missing"), undefined, "Map.get に準拠して未登録はundefined");
   assert.equal(registry.has("t1"), true);
   assert.equal(registry.size, 1);
   // 反復は [textureKey, entry] の Map 互換
   assert.deepEqual([...registry], [["t1", entry]]);
+  assert.deepEqual([...registry.keys()], ["t1"]);
+  assert.deepEqual([...registry.values()], [entry]);
+  assert.deepEqual([...registry.entries()], [["t1", entry]]);
   assert.equal(registry.unregister("t1"), true);
   assert.equal(registry.unregister("t1"), false);
   assert.equal(registry.size, 0);
 });
 
-test("texture-registry: register / unregister は購読者へ 1 回ずつ通知する", () => {
+test("texture-registry: register / unregister は購読者へ 1 回ずつ通知し、キーを渡す", () => {
   const registry = createTextureRegistry();
-  let calls = 0;
-  registry.subscribe(() => { calls += 1 });
+  const seen = [];
+  registry.subscribe((key) => { seen.push(key) });
   const key = registry.register({});
-  assert.equal(calls, 1);
+  assert.deepEqual(seen, [key]);
   assert.equal(registry.unregister(key), true);
-  assert.equal(calls, 2);
+  assert.deepEqual(seen, [key, key]);
   assert.equal(registry.unregister(key), false, "未登録の unregister は通知しない");
-  assert.equal(calls, 2);
+  assert.deepEqual(seen, [key, key]);
 });
 
-test("texture-registry: clear は購読者へ 1 回だけ通知する", () => {
+test("texture-registry: clear は購読者へ 1 回だけ通知し、キーはnullを渡す", () => {
   const registry = createTextureRegistry();
   registry.register({});
   registry.register({});
-  let calls = 0;
-  registry.subscribe(() => { calls += 1 });
+  const seen = [];
+  registry.subscribe((key) => { seen.push(key) });
   registry.clear();
-  assert.equal(calls, 1);
+  assert.deepEqual(seen, [null]);
   assert.equal(registry.size, 0);
 });
 
@@ -72,7 +76,43 @@ test("texture-registry: 購読解除した listener は clear で呼ばれない
   unsubscribe();
   registry.clear();
   assert.equal(calls, 0);
-  assert.equal(registry.size, 0);
+});
+
+test("texture-registry: 通知中のsubscribeは次回から有効(スナップショット反復)", () => {
+  const registry = createTextureRegistry();
+  const calls = [];
+  registry.subscribe(() => {
+    calls.push("a");
+    registry.subscribe(() => { calls.push("late") });
+  });
+  registry.register({});
+  assert.deepEqual(calls, ["a"], "当該回の通知には新規購読者は含まれない");
+  registry.register({});
+  assert.deepEqual(calls, ["a", "a", "late"], "次回の通知からは呼ばれる");
+});
+
+test("texture-registry: 同一リスナーの二重subscribeは1回分の通知になる(Setの性質)", () => {
+  const registry = createTextureRegistry();
+  let calls = 0;
+  const listener = () => { calls += 1 };
+  const unsubscribe = registry.subscribe(listener);
+  registry.subscribe(listener);
+  registry.register({});
+  assert.equal(calls, 1);
+  unsubscribe();
+  registry.register({});
+  assert.equal(calls, 1, "片方の購読解除で登録自体が消える");
+});
+
+test("texture-registry: listener が関数でないものは dev で拒否する", () => {
+  const registry = createTextureRegistry();
+  assert.throws(() => registry.subscribe(42), /listener must be a function/);
+  assert.throws(() => registry.subscribe(undefined), /listener must be a function/);
+});
+
+test("texture-registry: APIオブジェクトは凍結される", () => {
+  const registry = createTextureRegistry();
+  assert.equal(Object.isFrozen(registry), true);
 });
 
 test("texture-registry: listener の例外が register の戻り値と後続の通知を壊さない", () => {

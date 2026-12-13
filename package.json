@@ -1,6 +1,6 @@
 {
   "name": "@tir.jp/texture-atlas-core",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "description": "Backend-independent pure-JS texture atlas core: MaxRects packer, texture registry, placements, and scale calculation.",
   "keywords": [
     "texture-atlas",
@@ -31,17 +31,18 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=18.0.0"
+    "node": "^20.19.0 || >=22.12.0"
   },
   "scripts": {
     "lint": "oxlint .",
     "test": "node --test tests/*.test.mjs && npm run lint"
   },
   "dependencies": {
-    "@tir.jp/is-dev": "1.1.0"
+    "@tir.jp/is-dev": "^2.0.1"
   },
   "devDependencies": {
-    "oxlint": "1.95.0"
+    "oxlint": "1.97.0",
+    "rolldown": "1.5.0"
   },
   "author": "ayamada",
   "contributors": [
